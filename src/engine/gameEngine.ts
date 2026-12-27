@@ -1,4 +1,5 @@
 import { createDeck } from './deck.ts'
+import { bestDefensivePlacement } from './bot.ts'
 import { BOARD_SIZE, ETERNAL_FLAME, TOWERS } from './types.ts'
 import type { Board, Card, Cell, GameState, Pattern, Player, Position, Sixteen, TowerId, WindDirection } from './types.ts'
 import {
@@ -32,7 +33,7 @@ export interface InitialOptions {
 export type CardMove =
   | { kind: 'pattern'; origin: Position; rotation: Rotation; mirror?: boolean; patternIndex?: number }
   | { kind: 'positions'; positions: Position[] }
-  | { kind: 'wind'; position?: Position }
+  | { kind: 'wind'; option: 'change' | 'roll' | 'place'; position?: Position }
   | { kind: 'explosion'; center: Position }
   | { kind: 'snag'; origin: Position }
   | { kind: 'reforest'; action: 'remove' | 'place'; positions: Position[] }
@@ -48,7 +49,7 @@ export type GameAction =
   | { type: 'shadow_east'; positions: (Position | null)[] }
   | { type: 'shadow_east_step'; position: Position | null }
   | { type: 'shadow_south'; cardId: string; move: CardMove }
-  | { type: 'shadow_south_skip' }
+  | { type: 'shadow_south_skip'; defensive?: boolean }
   | { type: 'shadow_west'; remove?: Position; wind?: WindDirection }
 
 class RandomCursor {
@@ -359,13 +360,23 @@ function playEffect(state: GameState, card: Card, move: CardMove, random: Random
     case 'wind_shift':
     case 'wind_die': {
       if (move.kind !== 'wind') throw new Error('La carta requiere una acción de viento')
-      state.wind = effect.kind === 'wind_shift' ? effect.direction : random.roll()
-      if (effect.kind === 'wind_die') return
-      const destinations = windDestinations(state.board, state.wind)
-      if (!destinations.length && !move.position) return
-      if (!move.position) throw new Error('Debe elegirse una casilla para el viento')
-      validateWindPlacement(state.board, move.position, state.wind)
-      placeFire(state, [move.position], random)
+      if (move.option === 'place') {
+        if (effect.kind !== 'wind_shift' || !move.position) throw new Error('Debe elegirse una casilla para el viento')
+        validateWindPlacement(state.board, move.position, effect.direction)
+        placeFire(state, [move.position], random)
+      } else if (move.option === 'roll') {
+        if (move.position) throw new Error('La tirada no acepta una posición')
+        let rolled: WindDirection
+        do {
+          rolled = random.roll()
+        } while (rolled === state.wind || !pointsTowardActiveTower(state, rolled))
+        state.wind = rolled
+      } else if (move.option === 'change' && effect.kind === 'wind_shift') {
+        if (move.position) throw new Error('Cambiar el viento no acepta una posición')
+        let direction = effect.direction
+        while (!pointsTowardActiveTower(state, direction)) direction = random.roll()
+        state.wind = direction
+      } else throw new Error('Opción de viento inválida')
       return
     }
     case 'firestorm':
@@ -567,7 +578,17 @@ export function applyAction(original: GameState, action: GameAction, inputs: Ran
       break
     }
     case 'shadow_south_skip': {
-      if (state.phase !== 'shadow_south' || state.shadowCards.some((card) => isPlayable(state, card))) {
+      const playable = state.shadowCards.filter((card) => isPlayable(state, card))
+      const maySkipDefensive = action.defensive === true && playable.every((card) => {
+        if (card.effect.kind === 'place_firebreak' || card.effect.kind === 'explosion') {
+          return !bestDefensivePlacement(state, current, card)
+        }
+        if (card.effect.kind === 'reforest_deforest' && !state.board.flat().some((cell) => cell.state === 'firebreak')) {
+          return !bestDefensivePlacement(state, current, card)
+        }
+        return false
+      })
+      if (state.phase !== 'shadow_south' || (playable.length > 0 && !maySkipDefensive)) {
         throw new Error('Solo se puede pasar si ninguna carta de Shadow puede jugarse')
       }
       state.discardPile.push(...state.shadowCards)

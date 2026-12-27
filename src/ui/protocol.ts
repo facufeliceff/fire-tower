@@ -2,7 +2,7 @@ import type { GameAction } from '../engine/gameEngine.ts'
 import type { GameState, Player } from '../engine/types.ts'
 import type { LogEntry, SavedGame } from './storage.ts'
 import { isGame } from './storage.ts'
-import { directionName, runAction } from './game.ts'
+import { actionLog, directionName, runAction } from './game.ts'
 
 export type OnlinePlayer = Player & { handCount: number }
 export type GameView = Omit<GameState, 'players'> & {
@@ -55,7 +55,8 @@ function isMove(value: unknown): boolean {
       typeof value.rotation === 'number' && (value.mirror === undefined || typeof value.mirror === 'boolean') &&
       (value.patternIndex === undefined || value.patternIndex === 0 || value.patternIndex === 1)
     case 'positions': return isPositions(value.positions, 4)
-    case 'wind': return value.position === undefined || isPosition(value.position)
+    case 'wind': return ['change', 'roll', 'place'].includes(String(value.option)) &&
+      (value.option === 'place' ? isPosition(value.position) : value.position === undefined)
     case 'explosion': return isPosition(value.center)
     case 'snag': return isPosition(value.origin)
     case 'reforest': return (value.action === 'remove' || value.action === 'place') && isPositions(value.positions, 2)
@@ -73,8 +74,8 @@ export function isAction(value: unknown): value is GameAction {
     case 'discard': return isIds(value.cardIds, 53)
     case 'bucket': return isPositions(value.positions, 3)
     case 'reckless_abandon': return isIds(value.cardIds, 3) && isPositions(value.positions, 2)
-    case 'shadow_roll':
-    case 'shadow_south_skip': return true
+    case 'shadow_roll': return true
+    case 'shadow_south_skip': return value.defensive === undefined
     case 'shadow_east': return Array.isArray(value.positions) && value.positions.length === 3 &&
       value.positions.every((p) => p === null || isPosition(p))
     case 'shadow_east_step': return value.position === null || isPosition(value.position)
@@ -101,27 +102,6 @@ export function isSnapshot(value: unknown, viewerId: string): value is OnlineSna
       typeof log.text === 'string' && (log.detail === undefined || typeof log.detail === 'string'))
 }
 
-function describeAction(game: GameState, action: GameAction): string {
-  switch (action.type) {
-    case 'wind_advance': return action.position ? `avanzó el fuego hacia ${directionName[game.wind]}.` : 'omitió el viento bloqueado.'
-    case 'play_card':
-    case 'shadow_south': {
-      const card = (action.type === 'play_card'
-        ? game.players.find((p) => p.id === game.activePlayerId)?.hand : game.shadowCards)?.find((c) => c.id === action.cardId)
-      return `jugó ${card?.name ?? 'una carta'}.`
-    }
-    case 'discard': return `descartó ${action.cardIds.length} ${action.cardIds.length === 1 ? 'carta' : 'cartas'} y repuso su mano.`
-    case 'bucket': return 'usó Bucket.'
-    case 'reckless_abandon': return 'usó Reckless Abandon.'
-    case 'shadow_roll': return 'tiró el dado de Shadow.'
-    case 'shadow_north': return 'resolvió la tirada norte de Shadow.'
-    case 'shadow_east':
-    case 'shadow_east_step': return 'resolvió una tirada este de Shadow.'
-    case 'shadow_south_skip': return 'descartó las cartas sin jugadas posibles.'
-    case 'shadow_west': return 'resolvió la tirada oeste de Shadow.'
-  }
-}
-
 export class AuthoritativeGame {
   private saved: SavedGame
   private revision = 0
@@ -142,18 +122,9 @@ export class AuthoritativeGame {
     if (!isAction(input)) throw new Error('Acción inválida.')
     const active = game.players.find((p) => p.id === playerId)
     if (!active) throw new Error('Jugador inexistente.')
-    const description = describeAction(game, input)
     const result = runAction(game, input)
     const next = result.game
-    const details: string[] = []
-    if (result.dice.length) details.push(`Dado: ${result.dice.map((d) => directionName[d]).join(', ')}`)
-    if (result.shuffles) details.push('Se mezcló el descarte')
-    if (game.wind !== next.wind) details.push(`Viento: ${directionName[next.wind]}`)
-    const burned = next.players.filter((p, i) => game.players[i].status === 'active' && p.status === 'shadow')
-    if (burned.length) details.push(`${burned.map((p) => p.name).join(' y ')} perdió su torre`)
-    if (next.firestormsResolved > game.firestormsResolved) details.push(`¡Firestorm! ×${next.firestormsResolved - game.firestormsResolved}`)
-    if (next.partialFirestormsResolved > game.partialFirestormsResolved) details.push(`Firestorm parcial ×${next.partialFirestormsResolved - game.partialFirestormsResolved}`)
-    this.saved = { game: next, logs: [{ id: this.revision + 1, text: `${active.name}: ${description}`, ...(details.length ? { detail: details.join(' · ') } : {}) }, ...this.saved.logs] }
+    this.saved = { game: next, logs: [actionLog(game, input, result, this.revision + 1), ...this.saved.logs] }
     this.revision++
   }
 }

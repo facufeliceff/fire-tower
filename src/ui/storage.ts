@@ -7,7 +7,8 @@ type GameStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 
 export const SAVE_KEY = 'fire-tower:game'
 const VERSION = 1
-const cards = new Map(createDeck().map((card) => [card.id, JSON.stringify(card)]))
+const deck = createDeck()
+const cards = new Map(deck.map((card) => [card.id, JSON.stringify(card)]))
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -81,6 +82,30 @@ function isSavedGame(value: unknown): value is SavedGame {
         game.players.some((player) => player.id === id))))
 }
 
+function migrateWindCards(saved: unknown): void {
+  if (!isObject(saved) || !isObject(saved.game)) return
+  const game = saved.game
+  const players = game.players
+  if (!Array.isArray(players)) return
+  const piles = [game.deck, game.discardPile, game.shadowCards,
+    ...players.map((player: unknown) => isObject(player) ? player.hand : undefined)]
+  if (!piles.every(Array.isArray)) return
+  const allCards: unknown[] = piles.flat()
+  for (const pile of piles) {
+    if (!Array.isArray(pile)) return
+    for (let i = 0; i < pile.length; i++) {
+      const card: unknown = pile[i]
+      if (!isObject(card) || typeof card.id !== 'string' || !/^5-[1-4]$/.test(card.id)) continue
+      const old = { name: 'Gust / Wind Die', category: 'wind', effect: { kind: 'wind_die' }, id: card.id }
+      const newId = `${card.id.slice(2)}-4`
+      if (JSON.stringify(card) !== JSON.stringify(old) ||
+          allCards.some((entry) => isObject(entry) && entry.id === newId)) continue
+      const replacement = deck.find((entry) => entry.id === newId)
+      if (replacement) pile[i] = structuredClone(replacement)
+    }
+  }
+}
+
 export function loadGame(storage: GameStorage): SavedGame | null {
   const raw = storage.getItem(SAVE_KEY)
   if (raw === null) return null
@@ -91,6 +116,7 @@ export function loadGame(storage: GameStorage): SavedGame | null {
     if (!(error instanceof SyntaxError)) throw error
     throw new Error('La partida guardada está dañada.', { cause: error })
   }
+  if (isObject(data) && data.version === VERSION) migrateWindCards(data.saved)
   if (!isObject(data) || data.version !== VERSION || !isSavedGame(data.saved)) {
     throw new Error('La partida guardada está dañada o corresponde a una versión incompatible.')
   }

@@ -57,7 +57,44 @@ describe('protocolo online', () => {
     assert.deepEqual(room.snapshot('player-1').game.board, room.snapshot('player-2').game.board)
   })
 
+  it('publica los nombres descartados y robados en el registro del rival', () => {
+    const game = createGame()
+    game.phase = 'main_action'
+    const discarded = game.players[0].hand[0]
+    const drawn = game.deck[0]
+    const room = new AuthoritativeGame(game)
+    room.apply('player-1', 0, { type: 'discard', cardIds: [discarded.id] })
+    const entry = room.snapshot('player-2').logs[0]
+    assert.match(entry.text, new RegExp(discarded.name))
+    assert.ok(entry.detail?.includes(drawn.name))
+  })
+
+  it('sincroniza las tres opciones de viento y rechaza mensajes inconsistentes', () => {
+    for (const option of ['change', 'roll', 'place'] as const) {
+      const game = createGame()
+      game.phase = 'main_action'
+      game.wind = 'S'
+      const card = game.players[0].hand.find((entry) => entry.effect.kind === 'wind_shift')!
+      assert.equal(card.effect.kind, 'wind_shift')
+      if (card.effect.kind !== 'wind_shift') throw new Error('Falta carta de viento')
+      const position = windDestinations(game.board, card.effect.direction)[0]
+      const move = option === 'place' ? { kind: 'wind', option, position } : { kind: 'wind', option }
+      const room = new AuthoritativeGame(game)
+      room.apply('player-1', 0, { type: 'play_card', cardId: card.id, move })
+      const host = room.snapshot('player-1')
+      const guest = room.snapshot('player-2')
+      assert.deepEqual(host.game.board, guest.game.board)
+      assert.equal(host.game.wind, guest.game.wind)
+      assert.ok(guest.logs[0].detail?.includes('Opción:'))
+      if (option === 'place') assert.equal(guest.game.wind, 'S')
+      if (option === 'roll') assert.notEqual(guest.game.wind, 'S')
+    }
+    assert.equal(isAction({ type: 'play_card', cardId: '1-1', move: { kind: 'wind', option: 'place' } }), false)
+    assert.equal(isAction({ type: 'play_card', cardId: '1-1', move: { kind: 'wind', option: 'roll', position: { row: 1, col: 1 } } }), false)
+  })
+
   it('rechaza mensajes malformados y no acepta datos privados en snapshots', () => {
+    assert.equal(isAction({ type: 'shadow_south_skip', defensive: true }), false)
     assert.equal(isAction({ type: 'discard', cardIds: [null] }), false)
     assert.equal(isAction({ type: 'shadow_east_step', position: { row: 2.5, col: 3 } }), false)
     assert.equal(isAction({ type: 'play_card', cardId: 'a', move: { kind: 'pattern', origin: { row: 4, col: 4 }, rotation: '90' } }), false)

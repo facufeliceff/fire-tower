@@ -56,6 +56,49 @@ describe('inicialización y patrones', () => {
 })
 
 describe('acciones de juego', () => {
+  it('contiene cuatro cartas de viento por dirección y conserva los IDs de las demás cartas', () => {
+    const deck = createDeck()
+    for (const direction of ['N', 'S', 'E', 'W']) {
+      assert.equal(deck.filter((card) => card.effect.kind === 'wind_shift' && card.effect.direction === direction).length, 4)
+    }
+    assert.equal(deck.filter((card) => card.category === 'wind').length, 16)
+    assert.equal(deck.find((card) => card.name === 'Ember')?.id, '6-1')
+    assert.equal(new Set(deck.map((card) => card.id)).size, deck.length)
+  })
+
+  it('resuelve las tres opciones de viento de manera excluyente', () => {
+    const { state, id } = cardState('Wind Shift E')
+    const changed = applyAction(state, { type: 'play_card', cardId: id, move: { kind: 'wind', option: 'change' } })
+    assert.equal(changed.wind, 'E')
+    assert.deepEqual(changed.board, state.board)
+    const rolled = applyAction(state, { type: 'play_card', cardId: id, move: { kind: 'wind', option: 'roll' } }, { dice: ['N', 'S'] })
+    assert.equal(rolled.wind, 'S')
+    assert.deepEqual(rolled.board, state.board)
+    const placed = applyAction(state, { type: 'play_card', cardId: id, move: { kind: 'wind', option: 'place', position: pos(7, 9) } })
+    assert.equal(placed.wind, 'N')
+    assert.equal(placed.board[7][9].state, 'fire')
+    assert.throws(() => applyAction(state, { type: 'play_card', cardId: id, move: { kind: 'wind', option: 'place', position: pos(6, 7) } }))
+    assert.throws(() => applyAction(state, { type: 'play_card', cardId: id, move: { kind: 'wind', option: 'change', position: pos(7, 9) } }))
+  })
+
+  it('vuelve a tirar direcciones sin torres activas y permite la carta como Shadow', () => {
+    const { state, id } = cardState('Wind Shift S')
+    state.players[2].status = 'shadow'
+    state.players[3].status = 'shadow'
+    const changed = applyAction(state, { type: 'play_card', cardId: id, move: { kind: 'wind', option: 'change' } }, { dice: ['S', 'E'] })
+    assert.equal(changed.wind, 'E')
+    const rolled = applyAction(state, { type: 'play_card', cardId: id, move: { kind: 'wind', option: 'roll' } }, { dice: ['N', 'S', 'E'] })
+    assert.equal(rolled.wind, 'E')
+
+    state.players[0].status = 'shadow'
+    state.phase = 'shadow_south'
+    state.shadowCards = state.players[0].hand.filter((card) => card.id === id)
+    state.players[0].hand = state.players[0].hand.filter((card) => card.id !== id)
+    const shadow = applyAction(state, { type: 'shadow_south', cardId: id, move: { kind: 'wind', option: 'place', position: pos(9, 7) } })
+    assert.equal(shadow.wind, 'N')
+    assert.equal(shadow.board[9][7].state, 'fire')
+  })
+
   it('exige avance en dirección del viento y no muta el estado original', () => {
     const state = game()
     assert.throws(() => applyAction(state, { type: 'wind_advance', position: pos(9, 7) }))

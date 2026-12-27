@@ -11,14 +11,13 @@ const line3 = pattern([{ dx: 0, dy: 0 }, { dx: 1, dy: 0 }, { dx: 2, dy: 0 }], [0
 // Copy counts and diagrams not specified in the design are provisional.
 const definitions: { count: number; card: Omit<Card, 'id'> }[] = [
   ...(['N', 'S', 'E', 'W'] as const).map((direction) => ({
-    count: 3,
+    count: 4,
     card: {
       name: `Wind Shift ${direction}`,
       category: 'wind' as const,
       effect: { kind: 'wind_shift' as const, direction, fireGems: 1 as const },
     },
   })),
-  { count: 4, card: { name: 'Gust / Wind Die', category: 'wind', effect: { kind: 'wind_die' } } },
   { count: 4, card: { name: 'Ember', category: 'fire', effect: {
     kind: 'place_fire', pattern: pattern([{ dx: 0, dy: 0 }], [0]),
   } } },
@@ -49,10 +48,8 @@ const definitions: { count: number; card: Omit<Card, 'id'> }[] = [
     kind: 'place_firebreak', patterns: [pattern([{ dx: 0, dy: 0 }, { dx: 1, dy: 1 }], [0, 90])],
   } } },
   { count: 4, card: { name: 'Dozer Line', category: 'firebreak', effect: {
-    kind: 'place_firebreak', patterns: [
-      pattern([{ dx: 0, dy: 0 }, { dx: 2, dy: 0 }], [0, 90]),
-      pattern([{ dx: 0, dy: 0 }, { dx: 2, dy: 0 }, { dx: 4, dy: 0 }], [0, 90]),
-    ],
+    kind: 'place_firebreak',
+    patterns: [pattern([{ dx: 0, dy: 0 }, { dx: 2, dy: 0 }], [0, 90])],
   } } },
   { count: 2, card: { name: 'Reforest / Deforest', category: 'firebreak', effect: {
     kind: 'reforest_deforest', removeUpTo: 2, place: 1,
@@ -69,7 +66,7 @@ export function createDeck(): Card[] {
   return definitions.flatMap(({ count, card }, definitionIndex) =>
     Array.from({ length: count }, (_, copyIndex) => ({
       ...structuredClone(card),
-      id: `${definitionIndex + 1}-${copyIndex + 1}`,
+      id: `${definitionIndex + (definitionIndex >= 4 ? 2 : 1)}-${copyIndex + 1}`,
     })),
   )
 }
